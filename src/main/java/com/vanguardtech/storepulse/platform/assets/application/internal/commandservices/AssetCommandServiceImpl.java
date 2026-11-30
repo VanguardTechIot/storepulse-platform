@@ -5,6 +5,7 @@ import com.vanguardtech.storepulse.platform.assets.domain.model.commands.Deactiv
 import com.vanguardtech.storepulse.platform.assets.domain.model.commands.ReactivateIoTDeviceCommand;
 import com.vanguardtech.storepulse.platform.assets.domain.model.commands.RecordIoTDeviceReportCommand;
 import com.vanguardtech.storepulse.platform.assets.domain.model.commands.RegisterIoTDeviceCommand;
+import com.vanguardtech.storepulse.platform.assets.domain.model.commands.RemoveIoTDeviceCommand;
 import com.vanguardtech.storepulse.platform.assets.domain.model.entities.IoTDevice;
 import com.vanguardtech.storepulse.platform.assets.domain.services.AssetCommandService;
 import com.vanguardtech.storepulse.platform.assets.infrastructure.persistence.jpa.repositories.AssetRepository;
@@ -68,6 +69,11 @@ public class AssetCommandServiceImpl implements AssetCommandService {
         return Optional.of(assetRepository.save(asset));
     }
 
+    @Override
+    public void handle(RemoveIoTDeviceCommand command) {
+        assetRepository.delete(findDeviceOfAdministrator(command.iotDeviceId(), command.administratorId()));
+    }
+
     /** A device installed outside the administrator's gallery is answered as not found. */
     private Asset findDeviceOfAdministrator(Long iotDeviceId, Long administratorId) {
         return assetRepository.findByIotDevice_Id(iotDeviceId)
@@ -80,4 +86,4 @@ public class AssetCommandServiceImpl implements AssetCommandService {
         return assetRepository.findByIotDevice_Id(iotDeviceId)
                 .orElseThrow(() -> new ResourceNotFoundException(AssetsError.IOT_DEVICE_NOT_FOUND));
     }
-}
+}

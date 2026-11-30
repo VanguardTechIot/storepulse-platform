@@ -6,6 +6,7 @@ import com.vanguardtech.storepulse.platform.iam.domain.model.queries.GetUserAcco
 import com.vanguardtech.storepulse.platform.iam.domain.model.queries.GetUserAccountByIdQuery;
 import com.vanguardtech.storepulse.platform.iam.domain.services.UserCommandService;
 import com.vanguardtech.storepulse.platform.iam.domain.services.UserQueryService;
+import com.vanguardtech.storepulse.platform.iam.infrastructure.authorization.EdgeGatewayPrincipal;
 import com.vanguardtech.storepulse.platform.iam.infrastructure.authorization.UserPrincipal;
 import com.vanguardtech.storepulse.platform.iam.interfaces.acl.IamContextFacade;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,14 @@ public class IamContextFacadeImpl implements IamContextFacade {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof UserPrincipal principal)
             return Optional.of(principal.userId());
+        return Optional.empty();
+    }
+
+    @Override
+    public Optional<Long> fetchAuthenticatedEdgeGatewayGalleryId() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof EdgeGatewayPrincipal principal)
+            return Optional.of(principal.galleryId());
         return Optional.empty();
     }
 

@@ -6,6 +6,7 @@ import com.vanguardtech.storepulse.platform.assets.domain.model.commands.Deactiv
 import com.vanguardtech.storepulse.platform.assets.domain.model.commands.ReactivateIoTDeviceCommand;
 import com.vanguardtech.storepulse.platform.assets.domain.model.commands.RecordIoTDeviceReportCommand;
 import com.vanguardtech.storepulse.platform.assets.domain.model.commands.RegisterIoTDeviceCommand;
+import com.vanguardtech.storepulse.platform.assets.domain.model.commands.RemoveIoTDeviceCommand;
 
 import java.util.Optional;
 
@@ -15,4 +16,5 @@ public interface AssetCommandService {
     Optional<Asset> handle(DeactivateIoTDeviceCommand command);
     Optional<Asset> handle(ReactivateIoTDeviceCommand command);
     Optional<Asset> handle(RecordIoTDeviceReportCommand command);
+    void handle(RemoveIoTDeviceCommand command);
 }
