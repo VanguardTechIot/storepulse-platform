@@ -4,6 +4,7 @@ import com.vanguardtech.storepulse.platform.assets.application.internal.outbound
 import com.vanguardtech.storepulse.platform.assets.application.internal.outboundservices.acl.ExternalPropertyManagementService;
 import com.vanguardtech.storepulse.platform.assets.domain.exceptions.AssetsError;
 import com.vanguardtech.storepulse.platform.assets.domain.model.commands.ReactivateIoTDeviceCommand;
+import com.vanguardtech.storepulse.platform.assets.domain.model.commands.RemoveIoTDeviceCommand;
 import com.vanguardtech.storepulse.platform.assets.domain.model.queries.GetIoTDeviceByIdQuery;
 import com.vanguardtech.storepulse.platform.assets.domain.model.queries.GetIoTDevicesByResourceIdsQuery;
 import com.vanguardtech.storepulse.platform.assets.domain.services.AssetCommandService;
@@ -51,6 +52,19 @@ public class IoTDevicesController {
     public ResponseEntity<List<IoTDeviceResource>> getAllIoTDevices(){
         var resourceIds = externalPropertyManagementService.fetchResourceIdsOfAdministrator(
                 externalIamService.fetchAuthenticatedAdministratorId());
+        var devices = assetQueryService.handle(new GetIoTDevicesByResourceIdsQuery(resourceIds)).stream()
+                .map(IoTDeviceResourceFromEntityAssembler::toResourceFromEntity)
+                .toList();
+        return ResponseEntity.ok(devices);
+    }
+
+    @Operation(summary = "Get the devices of the gallery of the edge gateway",
+            description = "Edge gateway only (X-Edge-Key). The edge gateway accepts the nodes listed here as active.")
+    @GetMapping("/edge-catalog")
+    @PreAuthorize("hasRole('EDGE_GATEWAY')")
+    public ResponseEntity<List<IoTDeviceResource>> getEdgeCatalog() {
+        var resourceIds = externalPropertyManagementService.fetchResourceIdsOfGallery(
+                externalIamService.fetchAuthenticatedEdgeGatewayGalleryId());
         var devices = assetQueryService.handle(new GetIoTDevicesByResourceIdsQuery(resourceIds)).stream()
                 .map(IoTDeviceResourceFromEntityAssembler::toResourceFromEntity)
                 .toList();
@@ -109,5 +123,14 @@ public class IoTDevicesController {
                 .map(IoTDeviceResourceFromEntityAssembler::toResourceFromEntity)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.badRequest().build());
+    }
+
+    @Operation(summary = "Remove a device of the administrator's gallery",
+            description = "Its node appears again as detected when it reconnects. Answers 404 iot_device_not_found.")
+    @DeleteMapping("/{iotDeviceId}")
+    @PreAuthorize("hasRole('GALLERY_ADMINISTRATOR')")
+    public ResponseEntity<Void> removeIoTDevice(@PathVariable Long iotDeviceId) {
+        assetCommandService.handle(new RemoveIoTDeviceCommand(iotDeviceId, externalIamService.fetchAuthenticatedAdministratorId()));
+        return ResponseEntity.noContent().build();
     }
 }
