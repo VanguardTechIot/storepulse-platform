@@ -7,11 +7,13 @@ import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.a
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.aggregates.Subscription;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.aggregates.SubscriptionPlan;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.CancelRenewalCommand;
-import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.RequestSubscriptionCommand;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.ConfirmCheckoutCommand;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.StartCheckoutCommand;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.AdministratorId;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.BillingCycle;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.CheckoutSession;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.GalleryId;
-import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PaymentMethod;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PaymentCard;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PaymentStatus;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PlanCode;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.SubscriptionStatus;
@@ -26,14 +28,20 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -64,25 +72,32 @@ class SubscriptionCommandServiceImplTest {
     @InjectMocks
     private SubscriptionCommandServiceImpl service;
 
-    private static RequestSubscriptionCommand requestWithCard(String cardNumber) {
-        return new RequestSubscriptionCommand(GALLERY, 10, 1L, BillingCycle.MONTHLY,
-                PaymentMethod.CREDIT_CARD, cardNumber, "12/30");
+    private static final Map<String, String> CHECKOUT_METADATA =
+            Map.of("subscriptionId", "1", "planId", "1", "billingCycle", "MONTHLY");
+
+    private static StartCheckoutCommand startCheckout() {
+        return new StartCheckoutCommand(GALLERY, 10, 1L, BillingCycle.MONTHLY,
+                "https://storepulse.pe/subscription", "https://storepulse.pe/subscription");
     }
 
-    private void givenTheBasicPlanAndANewSubscription() {
+    private static SubscriptionPlan basicPlan() {
+        var plan = new SubscriptionPlan(PlanCode.BASIC, 30, BigDecimal.valueOf(290), BigDecimal.valueOf(2900), List.of());
+        ReflectionTestUtils.setField(plan, "id", 1L);
+        return plan;
+    }
+
+    private Subscription givenAPendingSubscriptionOfTheAdministrator() {
         when(externalIamService.fetchAuthenticatedAdministratorId()).thenReturn(Optional.of(ADMINISTRATOR));
-        var basic = new SubscriptionPlan(PlanCode.BASIC, 30, BigDecimal.valueOf(290), BigDecimal.valueOf(2900), List.of());
-        when(planRepository.findById(1L)).thenReturn(Optional.of(basic));
-        when(externalPropertyManagementService.isGalleryOfAdministrator(GALLERY, ADMINISTRATOR)).thenReturn(true);
-        when(subscriptionRepository.findByGalleryId(GALLERY)).thenReturn(Optional.empty());
-        when(subscriptionRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var subscription = new Subscription(GALLERY, ADMINISTRATOR, basicPlan(), BillingCycle.MONTHLY, 10);
+        when(subscriptionRepository.findById(1L)).thenReturn(Optional.of(subscription));
+        return subscription;
     }
 
     @Test
     void rejectsAUserThatIsNotAnActiveAdministrator() {
         when(externalIamService.fetchAuthenticatedAdministratorId()).thenReturn(Optional.empty());
 
-        var error = assertThrows(BusinessRuleException.class, () -> service.handle(requestWithCard("4111111111111111")));
+        var error = assertThrows(BusinessRuleException.class, () -> service.handle(startCheckout()));
         assertEquals("administrator_not_active", error.getMessage());
     }
 
@@ -100,11 +115,10 @@ class SubscriptionCommandServiceImplTest {
     @Test
     void rejectsAGalleryOfAnotherAdministrator() {
         when(externalIamService.fetchAuthenticatedAdministratorId()).thenReturn(Optional.of(ADMINISTRATOR));
-        when(planRepository.findById(1L)).thenReturn(Optional.of(
-                new SubscriptionPlan(PlanCode.BASIC, 30, BigDecimal.valueOf(290), BigDecimal.valueOf(2900), List.of())));
+        when(planRepository.findById(1L)).thenReturn(Optional.of(basicPlan()));
         when(externalPropertyManagementService.isGalleryOfAdministrator(GALLERY, ADMINISTRATOR)).thenReturn(false);
 
-        var error = assertThrows(ResourceNotFoundException.class, () -> service.handle(requestWithCard("4111111111111111")));
+        var error = assertThrows(ResourceNotFoundException.class, () -> service.handle(startCheckout()));
         assertEquals("gallery_not_found", error.getMessage());
     }
 
@@ -113,33 +127,71 @@ class SubscriptionCommandServiceImplTest {
         when(externalIamService.fetchAuthenticatedAdministratorId()).thenReturn(Optional.of(ADMINISTRATOR));
         when(planRepository.findById(1L)).thenReturn(Optional.empty());
 
-        var error = assertThrows(ResourceNotFoundException.class, () -> service.handle(requestWithCard("4111111111111111")));
+        var error = assertThrows(ResourceNotFoundException.class, () -> service.handle(startCheckout()));
         assertEquals("plan_not_found", error.getMessage());
     }
 
     @Test
-    void activatesTheSubscriptionWhenTheChargeIsAccepted() {
-        givenTheBasicPlanAndANewSubscription();
-        when(paymentGateway.charge(any(), any())).thenReturn(new PaymentGateway.Charge(true, "ch_1"));
+    void startsTheCheckoutOfThePlanPrice() {
+        when(externalIamService.fetchAuthenticatedAdministratorId()).thenReturn(Optional.of(ADMINISTRATOR));
+        when(planRepository.findById(1L)).thenReturn(Optional.of(basicPlan()));
+        when(externalPropertyManagementService.isGalleryOfAdministrator(GALLERY, ADMINISTRATOR)).thenReturn(true);
+        when(subscriptionRepository.findByGalleryId(GALLERY)).thenReturn(Optional.empty());
+        when(subscriptionRepository.save(any())).thenAnswer(invocation -> {
+            Subscription saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 1L);
+            return saved;
+        });
+        when(paymentGateway.startCheckout(any(), anyString(), anyString(), anyString(), anyMap()))
+                .thenReturn(new CheckoutSession("cs_1", "https://checkout.stripe.com/c/pay/cs_1"));
 
-        Subscription subscription = service.handle(requestWithCard("4111111111111111"));
+        var session = service.handle(startCheckout());
 
-        assertEquals(SubscriptionStatus.ACTIVE, subscription.getStatus());
-        var payment = ArgumentCaptor.forClass(Payment.class);
-        verify(paymentRepository).save(payment.capture());
-        assertEquals(PaymentStatus.ACCEPTED, payment.getValue().getStatus());
+        assertEquals("https://checkout.stripe.com/c/pay/cs_1", session.url());
+        verify(paymentGateway).startCheckout(eq(basicPlan().priceFor(BillingCycle.MONTHLY)), anyString(),
+                anyString(), anyString(), eq(CHECKOUT_METADATA));
     }
 
     @Test
-    void recordsTheRejectedChargeAndLeavesTheSubscriptionPending() {
-        givenTheBasicPlanAndANewSubscription();
-        when(paymentGateway.charge(any(), any())).thenReturn(new PaymentGateway.Charge(false, "ch_2"));
+    void activatesTheSubscriptionWhenTheCheckoutIsPaid() {
+        givenAPendingSubscriptionOfTheAdministrator();
+        when(planRepository.findById(1L)).thenReturn(Optional.of(basicPlan()));
+        when(subscriptionRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(paymentGateway.fetchCheckout("cs_1")).thenReturn(new PaymentGateway.CheckoutResult(true,
+                CHECKOUT_METADATA, "pi_1", new PaymentCard("Visa", "4242")));
 
-        var error = assertThrows(BusinessRuleException.class, () -> service.handle(requestWithCard("4111111111110002")));
+        var subscription = service.handle(new ConfirmCheckoutCommand("cs_1"));
 
-        assertEquals("payment_rejected", error.getMessage());
+        assertEquals(SubscriptionStatus.ACTIVE, subscription.getStatus());
+        assertEquals("Visa •••• 4242", subscription.getPaymentMethodLabel());
         var payment = ArgumentCaptor.forClass(Payment.class);
         verify(paymentRepository).save(payment.capture());
-        assertEquals(PaymentStatus.REJECTED, payment.getValue().getStatus());
+        assertEquals(PaymentStatus.ACCEPTED, payment.getValue().getStatus());
+        assertEquals("pi_1", payment.getValue().getGatewayReference());
+    }
+
+    @Test
+    void rejectsACheckoutThatWasNotPaid() {
+        var subscription = givenAPendingSubscriptionOfTheAdministrator();
+        when(paymentGateway.fetchCheckout("cs_2")).thenReturn(new PaymentGateway.CheckoutResult(false,
+                CHECKOUT_METADATA, null, null));
+
+        var error = assertThrows(BusinessRuleException.class, () -> service.handle(new ConfirmCheckoutCommand("cs_2")));
+
+        assertEquals("payment_rejected", error.getMessage());
+        assertEquals(SubscriptionStatus.PENDING_PAYMENT, subscription.getStatus());
+        verify(paymentRepository, never()).save(any());
+    }
+
+    @Test
+    void doesNotChargeTwiceTheSameCheckout() {
+        givenAPendingSubscriptionOfTheAdministrator();
+        when(paymentGateway.fetchCheckout("cs_1")).thenReturn(new PaymentGateway.CheckoutResult(true,
+                CHECKOUT_METADATA, "pi_1", new PaymentCard("Visa", "4242")));
+        when(paymentRepository.existsByGatewayReference("pi_1")).thenReturn(true);
+
+        service.handle(new ConfirmCheckoutCommand("cs_1"));
+
+        verify(paymentRepository, never()).save(any());
     }
 }

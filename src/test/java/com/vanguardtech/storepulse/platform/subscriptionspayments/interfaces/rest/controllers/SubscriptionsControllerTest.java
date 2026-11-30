@@ -63,7 +63,7 @@ class SubscriptionsControllerTest {
     @Test
     @WithMockUser(roles = "GALLERY_ADMINISTRATOR")
     void rejectsARequestWithoutUnitCount() throws Exception {
-        mockMvc.perform(post("/api/v1/subscriptions").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/api/v1/subscriptions/checkout-sessions").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"galleryId\":1,\"planId\":1}"))
                 .andExpect(status().isBadRequest());
     }
