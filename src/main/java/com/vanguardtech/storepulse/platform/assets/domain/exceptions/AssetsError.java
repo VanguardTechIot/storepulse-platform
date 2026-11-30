@@ -16,5 +16,9 @@ public enum AssetsError {
     /** The device is already inactive, so it cannot be deactivated again. */
     IOT_DEVICE_ALREADY_INACTIVE,
     /** The device is already active, so it cannot be reactivated. */
-    IOT_DEVICE_ALREADY_ACTIVE
+    IOT_DEVICE_ALREADY_ACTIVE,
+    /** No pending detected device of the gallery has the requested id. */
+    DETECTED_IOT_DEVICE_NOT_FOUND,
+    /** The detected device was already registered or rejected. */
+    DETECTED_IOT_DEVICE_ALREADY_HANDLED
 }
