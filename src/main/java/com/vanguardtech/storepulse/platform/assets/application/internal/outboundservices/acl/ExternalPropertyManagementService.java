@@ -4,8 +4,9 @@ import com.vanguardtech.storepulse.platform.propertymanagement.interfaces.acl.Pr
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Optional;
 
-/** Reads from Property Management which resources are linked to the units of an administrator's gallery. */
+/** Reads from Property Management the gallery of an administrator and the resources linked to its units. */
 @Service("assetsExternalPropertyManagementService")
 public class ExternalPropertyManagementService {
 
@@ -15,13 +16,21 @@ public class ExternalPropertyManagementService {
         this.propertyManagementContextFacade = propertyManagementContextFacade;
     }
 
+    public Optional<Long> fetchGalleryIdOfAdministrator(Long administratorId) {
+        return propertyManagementContextFacade.fetchGalleryIdByAdministratorId(administratorId);
+    }
+
     public List<Long> fetchResourceIdsOfAdministrator(Long administratorId) {
-        return propertyManagementContextFacade.fetchGalleryIdByAdministratorId(administratorId)
-                .map(propertyManagementContextFacade::fetchResourceIdsByGalleryId)
+        return fetchGalleryIdOfAdministrator(administratorId)
+                .map(this::fetchResourceIdsOfGallery)
                 .orElseGet(List::of);
+    }
+
+    public List<Long> fetchResourceIdsOfGallery(Long galleryId) {
+        return propertyManagementContextFacade.fetchResourceIdsByGalleryId(galleryId);
     }
 
     public boolean isResourceOfAdministrator(Long resourceId, Long administratorId) {
         return fetchResourceIdsOfAdministrator(administratorId).contains(resourceId);
     }
-}
+}
