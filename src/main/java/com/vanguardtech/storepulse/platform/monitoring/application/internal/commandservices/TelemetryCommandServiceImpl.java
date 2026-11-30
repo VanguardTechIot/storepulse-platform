@@ -1,5 +1,7 @@
 package com.vanguardtech.storepulse.platform.monitoring.application.internal.commandservices;
 
+import com.vanguardtech.storepulse.platform.monitoring.application.internal.outboundservices.acl.ExternalIamService;
+import com.vanguardtech.storepulse.platform.monitoring.application.internal.outboundservices.acl.ExternalPropertyManagementService;
 import com.vanguardtech.storepulse.platform.monitoring.application.internal.outboundservices.acl.ExternalResourceAssetService;
 import com.vanguardtech.storepulse.platform.monitoring.application.internal.outboundservices.acl.ExternalSafetyService;
 import com.vanguardtech.storepulse.platform.monitoring.domain.model.aggregates.Consumption;
@@ -21,15 +23,21 @@ public class TelemetryCommandServiceImpl implements TelemetryCommandService {
     private final ConsumptionRepository consumptionRepository;
     private final ExternalResourceAssetService externalResourceAssetService;
     private final ExternalSafetyService externalSafetyService;
+    private final ExternalIamService externalIamService;
+    private final ExternalPropertyManagementService externalPropertyManagementService;
 
     public TelemetryCommandServiceImpl(TelemetryRepository telemetryRepository,
                                        ConsumptionRepository consumptionRepository,
                                        ExternalResourceAssetService externalResourceAssetService,
-                                       ExternalSafetyService externalSafetyService) {
+                                       ExternalSafetyService externalSafetyService,
+                                       ExternalIamService externalIamService,
+                                       ExternalPropertyManagementService externalPropertyManagementService) {
         this.telemetryRepository = telemetryRepository;
         this.consumptionRepository = consumptionRepository;
         this.externalResourceAssetService = externalResourceAssetService;
         this.externalSafetyService = externalSafetyService;
+        this.externalIamService = externalIamService;
+        this.externalPropertyManagementService = externalPropertyManagementService;
     }
 
     @Override
@@ -37,6 +45,8 @@ public class TelemetryCommandServiceImpl implements TelemetryCommandService {
     public TelemetryRegistration handle(RegisterTelemetryCommand command) {
         if (!externalResourceAssetService.isDeviceActive(command.deviceId()))
             throw new IllegalArgumentException("IoT device " + command.deviceId() + " does not exist or is not active");
+        if (!isInGalleryOfEdgeGateway(command.deviceId()))
+            throw new IllegalArgumentException("IoT device " + command.deviceId() + " is not installed in the gallery of the edge gateway");
         var telemetry = new Telemetry(command.deviceId(), command.receivedAt());
         command.measurements().forEach(measurement -> telemetry.addMeasurement(
                 measurement.type(), new MeasurementValue(measurement.value()), measurement.recordedAt()));
@@ -46,6 +56,15 @@ public class TelemetryCommandServiceImpl implements TelemetryCommandService {
         externalResourceAssetService.fetchResourceIdByDeviceId(command.deviceId())
                 .ifPresent(resourceId -> accumulateConsumption(resourceId, saved));
         return new TelemetryRegistration(saved, externalSafetyService.evaluate(saved));
+    }
+
+    /** An edge gateway only sends telemetry of the devices of its own gallery; users are not restricted here. */
+    private boolean isInGalleryOfEdgeGateway(Long deviceId) {
+        return externalIamService.fetchAuthenticatedEdgeGatewayGalleryId()
+                .map(galleryId -> externalResourceAssetService.fetchResourceIdByDeviceId(deviceId)
+                        .filter(externalPropertyManagementService.fetchResourceIdsByGalleryId(galleryId)::contains)
+                        .isPresent())
+                .orElse(true);
     }
 
     private void accumulateConsumption(Long resourceId, Telemetry telemetry) {
