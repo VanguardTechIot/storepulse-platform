@@ -8,6 +8,8 @@ public interface PaymentRepository {
 
     Payment save(Payment payment);
 
+    boolean existsByGatewayReference(String gatewayReference);
+
     /** Most recent first. */
     List<Payment> findBySubscriptionIdOrderByCreatedAtDescIdDesc(Long subscriptionId);
 }

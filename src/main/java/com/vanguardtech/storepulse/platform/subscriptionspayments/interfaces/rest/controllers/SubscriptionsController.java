@@ -5,6 +5,7 @@ import com.vanguardtech.storepulse.platform.subscriptionspayments.application.in
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.exceptions.SubscriptionsError;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.aggregates.Subscription;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.CancelRenewalCommand;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.ConfirmCheckoutCommand;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.ReactivateRenewalCommand;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.queries.GetPaymentsBySubscriptionIdQuery;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.queries.GetSubscriptionByGalleryIdQuery;
@@ -12,11 +13,12 @@ import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.q
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.GalleryId;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.services.SubscriptionCommandService;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.services.SubscriptionQueryService;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.resources.CheckoutSessionResource;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.resources.PaymentResource;
-import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.resources.RequestSubscriptionResource;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.resources.StartCheckoutResource;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.resources.SubscriptionResource;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.transform.PaymentResourceFromEntityAssembler;
-import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.transform.RequestSubscriptionCommandFromResourceAssembler;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.transform.StartCheckoutCommandFromResourceAssembler;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.interfaces.rest.transform.SubscriptionResourceFromEntityAssembler;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -49,15 +51,25 @@ public class SubscriptionsController {
                 .orElseThrow(() -> new ResourceNotFoundException(SubscriptionsError.SUBSCRIPTION_NOT_FOUND));
     }
 
-    @Operation(summary = "Contract or change the plan and charge it",
-            description = "Answers 404 gallery_not_found when the gallery is not the administrator's and 409 "
-                    + "payment_rejected when the card is declined.")
-    @PostMapping
+    @Operation(summary = "Start the Stripe Checkout payment of a plan",
+            description = "Answers the URL of the Stripe payment page. 404 gallery_not_found when the gallery is "
+                    + "not the administrator's and 409 gateway_unavailable when Stripe does not answer.")
+    @PostMapping("/checkout-sessions")
     @PreAuthorize("hasRole('GALLERY_ADMINISTRATOR')")
     @ResponseStatus(HttpStatus.CREATED)
-    public SubscriptionResource requestSubscription(@Valid @RequestBody RequestSubscriptionResource resource) {
-        var command = RequestSubscriptionCommandFromResourceAssembler.toCommandFromResource(resource);
-        return SubscriptionResourceFromEntityAssembler.toResourceFromEntity(subscriptionCommandService.handle(command));
+    public CheckoutSessionResource startCheckout(@Valid @RequestBody StartCheckoutResource resource) {
+        var session = subscriptionCommandService.handle(
+                StartCheckoutCommandFromResourceAssembler.toCommandFromResource(resource));
+        return new CheckoutSessionResource(session.id(), session.url());
+    }
+
+    @Operation(summary = "Confirm a Stripe Checkout payment and activate the subscription",
+            description = "Answers 409 payment_rejected when Stripe has not received the payment.")
+    @PostMapping("/checkout-sessions/{sessionId}/confirmation")
+    @PreAuthorize("hasRole('GALLERY_ADMINISTRATOR')")
+    public SubscriptionResource confirmCheckout(@PathVariable String sessionId) {
+        return SubscriptionResourceFromEntityAssembler.toResourceFromEntity(
+                subscriptionCommandService.handle(new ConfirmCheckoutCommand(sessionId)));
     }
 
     @Operation(summary = "Cancel the automatic renewal")

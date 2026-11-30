@@ -30,6 +30,7 @@
         <java.version>21</java.version>
         <jjwt.version>0.12.6</jjwt.version>
         <firebase-admin.version>9.4.3</firebase-admin.version>
+        <stripe-java.version>34.2.0</stripe-java.version>
     </properties>
     <dependencies>
         <dependency>
@@ -74,6 +75,11 @@
             <groupId>com.google.firebase</groupId>
             <artifactId>firebase-admin</artifactId>
             <version>${firebase-admin.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.stripe</groupId>
+            <artifactId>stripe-java</artifactId>
+            <version>${stripe-java.version}</version>
         </dependency>
         <dependency>
             <groupId>com.mysql</groupId>
