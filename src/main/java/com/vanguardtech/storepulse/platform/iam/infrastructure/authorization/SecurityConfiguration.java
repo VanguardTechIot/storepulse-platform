@@ -1,6 +1,8 @@
 package com.vanguardtech.storepulse.platform.iam.infrastructure.authorization;
 
 import com.vanguardtech.storepulse.platform.iam.application.internal.outboundservices.TokenService;
+import com.vanguardtech.storepulse.platform.iam.domain.model.valueobjects.Role;
+import com.vanguardtech.storepulse.platform.iam.domain.services.EdgeGatewayQueryService;
 import com.vanguardtech.storepulse.platform.iam.domain.services.UserQueryService;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -34,8 +36,10 @@ import static com.vanguardtech.storepulse.platform.shared.interfaces.rest.ApiCon
  * Security of the REST API: stateless authentication with the JWT issued by Identity and Access
  * Management.
  *
- * <p>Sign-up, sign-in, password recovery and the OpenAPI documentation are public; every other
- * endpoint requires a valid token. Failures are answered with the same {@code ErrorResource} shape
+ * <p>Sign-up, sign-in, password recovery and the OpenAPI documentation are public. The edge
+ * gateway, authenticated with its {@code X-Edge-Key}, only sends telemetry, reports the nodes it
+ * detects and reads the safety rules and the devices of its gallery; every other endpoint requires
+ * the token of a user. Failures are answered with the same {@code ErrorResource} shape
  * as the rest of the API ({@code unauthorized} and {@code access_denied}).
  */
 @Configuration
@@ -54,8 +58,22 @@ public class SecurityConfiguration {
             "/error"
     };
 
+    private static final String[] EDGE_GATEWAY_READ_ENDPOINTS = {
+            API_PREFIX + "/safety-rules",
+            API_PREFIX + "/safety-rules/**",
+            API_PREFIX + "/iot-devices/edge-catalog"
+    };
+
+    private static final String[] EDGE_GATEWAY_WRITE_ENDPOINTS = {
+            API_PREFIX + "/telemetry",
+            API_PREFIX + "/detected-iot-devices"
+    };
+
+    private static final String[] USER_ROLES = Arrays.stream(Role.values()).map(Enum::name).toArray(String[]::new);
+
     private final TokenService tokenService;
     private final UserQueryService userQueryService;
+    private final EdgeGatewayQueryService edgeGatewayQueryService;
 
     @Value("${storepulse.cors.allowed-origins}")
     private String allowedOrigins;
@@ -80,9 +98,13 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers(HttpMethod.GET, EDGE_GATEWAY_READ_ENDPOINTS).authenticated()
+                        .requestMatchers(HttpMethod.POST, EDGE_GATEWAY_WRITE_ENDPOINTS).authenticated()
+                        .anyRequest().hasAnyRole(USER_ROLES))
                 .addFilterBefore(new JwtAuthorizationFilter(tokenService, userQueryService),
-                        UsernamePasswordAuthenticationFilter.class);
+                        UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new EdgeGatewayAuthorizationFilter(edgeGatewayQueryService),
+                        JwtAuthorizationFilter.class);
         return http.build();
     }
 

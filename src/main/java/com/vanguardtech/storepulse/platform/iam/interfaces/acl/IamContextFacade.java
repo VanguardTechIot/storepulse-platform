@@ -15,6 +15,12 @@ public interface IamContextFacade {
     Optional<Long> fetchAuthenticatedUserId();
 
     /**
+     * @return the gallery of the edge gateway authenticated in the current request, or empty when
+     * the request comes from a user or is anonymous
+     */
+    Optional<Long> fetchAuthenticatedEdgeGatewayGalleryId();
+
+    /**
      * @param email sign-in email, in any letter case
      * @return the identifier of the account that uses the email, if any
      */
