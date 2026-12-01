@@ -1,6 +1,12 @@
 package com.vanguardtech.storepulse.platform.shared.infrastructure.demo;
 
 import com.vanguardtech.storepulse.platform.shared.interfaces.rest.ApiConfiguration;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.SeedSubscriptionCommand;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.AdministratorId;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.BillingCycle;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.GalleryId;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.services.SubscriptionCommandService;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.availability.AvailabilityChangeEvent;
@@ -31,8 +37,11 @@ import java.util.Optional;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 @ConditionalOnProperty(name = "storepulse.demo.enabled", havingValue = "true")
 public class DemoDataLoader {
+
+    private final SubscriptionCommandService subscriptionCommandService;
 
     static final String ADMINISTRATOR_EMAIL = "admin@storepulse.example";
     static final String FIRST_TENANT_EMAIL = "lucia.ramos@storepulse.example";
@@ -57,7 +66,8 @@ public class DemoDataLoader {
     }
 
     private void load(DemoApiClient api) {
-        var admin = api.as(accessToken(signUp(api, "Carlos Rojas", ADMINISTRATOR_EMAIL, "GALLERY_ADMINISTRATOR")));
+        var adminSession = signUp(api, "Carlos Rojas", ADMINISTRATOR_EMAIL, "GALLERY_ADMINISTRATOR");
+        var admin = api.as(accessToken(adminSession));
         var firstTenant = api.as(accessToken(signUp(api, "Lucia Ramos", FIRST_TENANT_EMAIL, "TENANT")));
         var secondTenantSession = signUp(api, "Jorge Paredes", SECOND_TENANT_EMAIL, "TENANT");
         var secondTenant = api.as(accessToken(secondTenantSession));
@@ -84,9 +94,8 @@ public class DemoDataLoader {
 
         var planId = admin.getList("/subscription-plans").stream()
                 .filter(plan -> "COMMERCIAL".equals(plan.get("code"))).findFirst().map(DemoDataLoader::id).orElseThrow();
-        admin.send("/subscriptions", Map.of("galleryId", galleryId, "monitoredUnitCount", 10, "planId", planId,
-                "billingCycle", "MONTHLY", "paymentMethod", "CREDIT_CARD", "cardNumber", "4111111111111111",
-                "cardExpiry", "12/30"));
+        subscriptionCommandService.handle(new SeedSubscriptionCommand(new GalleryId(galleryId),
+                new AdministratorId(userId(adminSession)), planId, BillingCycle.MONTHLY, 10));
 
         var today = LocalDate.now(ZoneOffset.UTC);
         var firstDay = YearMonth.from(today).minusMonths(2).atDay(1);

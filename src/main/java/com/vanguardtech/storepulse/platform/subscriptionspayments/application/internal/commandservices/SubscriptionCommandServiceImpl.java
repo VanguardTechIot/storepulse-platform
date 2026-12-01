@@ -10,11 +10,15 @@ import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.a
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.aggregates.Subscription;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.aggregates.SubscriptionPlan;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.CancelRenewalCommand;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.ConfirmCheckoutCommand;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.ReactivateRenewalCommand;
-import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.RequestSubscriptionCommand;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.SeedSubscriptionCommand;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.SeedSubscriptionPlansCommand;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.commands.StartCheckoutCommand;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.AdministratorId;
-import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PaymentCard;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.BillingCycle;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.CheckoutSession;
+import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PaymentMethod;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PaymentStatus;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.model.valueobjects.PlanCode;
 import com.vanguardtech.storepulse.platform.subscriptionspayments.domain.repositories.PaymentRepository;
@@ -26,9 +30,9 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 @Service
@@ -42,34 +46,60 @@ public class SubscriptionCommandServiceImpl implements SubscriptionCommandServic
     private final ExternalIamService externalIamService;
     private final ExternalPropertyManagementService externalPropertyManagementService;
 
-    /**
-     * Contracts the plan (or changes to it) and pays it. The subscription is activated only when the
-     * gateway accepts the charge; a rejected charge is recorded and leaves the subscription untouched.
-     * The gallery must be the one the administrator registered in Property Management.
-     */
+    private static final String SUBSCRIPTION_KEY = "subscriptionId";
+    private static final String PLAN_KEY = "planId";
+    private static final String BILLING_CYCLE_KEY = "billingCycle";
+    private static final String CHECKOUT_LABEL = "Stripe Checkout";
+    private static final String INITIAL_SUBSCRIPTION_LABEL = "Suscripción inicial";
+
     @Override
-    public Subscription handle(RequestSubscriptionCommand command) {
+    public CheckoutSession handle(StartCheckoutCommand command) {
         var administratorId = authenticatedAdministratorId();
-        var plan = planRepository.findById(command.planId())
-                .orElseThrow(() -> new ResourceNotFoundException(SubscriptionsError.PLAN_NOT_FOUND));
-        var card = PaymentCard.of(command.cardNumber(), command.cardExpiry(), YearMonth.now(ZoneOffset.UTC));
+        var plan = findPlan(command.planId());
         if (!externalPropertyManagementService.isGalleryOfAdministrator(command.galleryId(), administratorId))
             throw new ResourceNotFoundException(SubscriptionsError.GALLERY_NOT_FOUND);
         var subscription = subscriptionRepository.findByGalleryId(command.galleryId())
                 .map(existing -> ownedBy(existing, administratorId))
                 .orElseGet(() -> subscriptionRepository.save(new Subscription(command.galleryId(),
                         administratorId, plan, command.billingCycle(), command.monitoredUnitCount())));
+        return paymentGateway.startCheckout(plan.priceFor(command.billingCycle()),
+                "StorePulse %s %s".formatted(plan.getCode().name(), command.billingCycle().name()),
+                command.successUrl(), command.cancelUrl(),
+                Map.of(SUBSCRIPTION_KEY, subscription.getId().toString(),
+                        PLAN_KEY, plan.getId().toString(),
+                        BILLING_CYCLE_KEY, command.billingCycle().name()));
+    }
 
+    @Override
+    public Subscription handle(ConfirmCheckoutCommand command) {
+        var administratorId = authenticatedAdministratorId();
+        var checkout = paymentGateway.fetchCheckout(command.sessionId());
+        var subscription = Optional.ofNullable(checkout.metadata().get(SUBSCRIPTION_KEY))
+                .map(Long::valueOf)
+                .flatMap(subscriptionRepository::findById)
+                .map(existing -> ownedBy(existing, administratorId))
+                .orElseThrow(() -> new ResourceNotFoundException(SubscriptionsError.SUBSCRIPTION_NOT_FOUND));
+        if (!checkout.paid()) throw new BusinessRuleException(SubscriptionsError.PAYMENT_REJECTED);
+        if (paymentRepository.existsByGatewayReference(checkout.reference())) return subscription;
+
+        var plan = findPlan(Long.valueOf(checkout.metadata().get(PLAN_KEY)));
+        var cycle = BillingCycle.valueOf(checkout.metadata().get(BILLING_CYCLE_KEY));
+        var label = checkout.card() != null ? checkout.card().label() : CHECKOUT_LABEL;
         var now = Instant.now();
-        var amount = plan.priceFor(command.billingCycle());
-        var charge = paymentGateway.charge(amount, card);
         paymentRepository.save(new Payment(subscription.getId(),
-                charge.accepted() ? "F001-%06d".formatted(now.toEpochMilli() % 1_000_000) : null,
-                plan.getId(), command.billingCycle(), amount, command.paymentMethod(), card.label(),
-                charge.accepted() ? PaymentStatus.ACCEPTED : PaymentStatus.REJECTED, charge.reference()));
-        if (!charge.accepted()) throw new BusinessRuleException(SubscriptionsError.PAYMENT_REJECTED);
+                "F001-%06d".formatted(now.toEpochMilli() % 1_000_000), plan.getId(), cycle, plan.priceFor(cycle),
+                PaymentMethod.CREDIT_CARD, label, PaymentStatus.ACCEPTED, checkout.reference()));
+        subscription.activate(plan, cycle, label, now);
+        return subscriptionRepository.save(subscription);
+    }
 
-        subscription.activate(plan, command.billingCycle(), card.label(), now);
+    @Override
+    public Subscription handle(SeedSubscriptionCommand command) {
+        var plan = findPlan(command.planId());
+        var subscription = subscriptionRepository.findByGalleryId(command.galleryId())
+                .orElseGet(() -> new Subscription(command.galleryId(), command.administratorId(), plan,
+                        command.billingCycle(), command.monitoredUnitCount()));
+        subscription.activate(plan, command.billingCycle(), INITIAL_SUBSCRIPTION_LABEL, Instant.now());
         return subscriptionRepository.save(subscription);
     }
 
@@ -102,6 +132,11 @@ public class SubscriptionCommandServiceImpl implements SubscriptionCommandServic
                 .orElseThrow(() -> new ResourceNotFoundException(SubscriptionsError.SUBSCRIPTION_NOT_FOUND));
         change.accept(subscription);
         return subscriptionRepository.save(subscription);
+    }
+
+    private SubscriptionPlan findPlan(Long planId) {
+        return planRepository.findById(planId)
+                .orElseThrow(() -> new ResourceNotFoundException(SubscriptionsError.PLAN_NOT_FOUND));
     }
 
     private AdministratorId authenticatedAdministratorId() {
